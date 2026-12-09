@@ -79,6 +79,7 @@ public class MainActivity extends Activity {
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
         Ui.applyTheme(Store.theme(this)); // v1.6.0: palette from the chosen theme before any view is built
+        Store.migrateAppProfilesV2(this); // v1.6.1 one-time per-app state migration
         AudioEngine.init();
         AudioEngine.applyAll(this); // FEATURE_REAPPLY: stored settings re-applied on open
         AudioService.start(this); // foreground service keeps the effects alive after the UI closes
@@ -973,15 +974,34 @@ public class MainActivity extends Activity {
             default: return "tipe " + t;
         }
     }
-    /** Feature 2 status card (Home): usage-access permission + last detected app. */
+    /** Human-readable state of the last foreground app, e.g. "Normal",
+     *  "Otomatis→Musik" or "Gaming", from the service's stored record. */
+    private String lastAppStateLabel() {
+        String raw = Store.lastAppState(this);
+        int st = Store.APP_NORMAL; String prof = "";
+        if (raw != null && !raw.isEmpty()) {
+            int bar = raw.indexOf('|');
+            try {
+                st = Integer.parseInt(bar >= 0 ? raw.substring(0, bar) : raw);
+                if (bar >= 0) prof = raw.substring(bar + 1);
+            } catch (Throwable ignored) { st = Store.APP_NORMAL; }
+            if (st < 0 || st >= Store.APP_STATES.length) st = Store.APP_NORMAL;
+        }
+        if (st == Store.APP_AUTO) {
+            return Lang.tr(this, "Otomatis") + (prof.isEmpty() ? "" : "→" + Lang.tr(this, prof));
+        }
+        return Lang.tr(this, Store.APP_STATES[st]);
+    }
+    /** Feature 2 status card (Settings since v1.6.0): usage-access
+     *  permission + last detected app WITH its v1.6.1 state. */
     private LinearLayout appProfileCard() {
         LinearLayout card = Ui.card(this);
         card.addView(Ui.cardHeader(this, "Profil per Aplikasi"));
         boolean granted = AudioService.usageAccessGranted(this);
         card.addView(Ui.tv(this, Lang.tr(this, "Izin akses penggunaan:") + " " + (granted ? Lang.tr(this, "Diberikan") : Lang.tr(this, "Belum diberikan")), 13, Ui.ACCENT, false));
         String la = Store.lastApp(this);
-        card.addView(Ui.tv(this, Lang.tr(this, "Aplikasi depan terakhir:") + " " + (la == null || la.isEmpty() ? Lang.tr(this, "Belum terdeteksi") : la), 12, Ui.MUTED, false));
-        card.addView(Ui.tv(this, "Aplikasi musik, video, dan game populer otomatis memakai profilnya; tetapkan profil aplikasi lain di Setelan.", 12, Ui.MUTED, false));
+        card.addView(Ui.tv(this, Lang.tr(this, "Aplikasi depan terakhir:") + " " + (la == null || la.isEmpty() ? Lang.tr(this, "Belum terdeteksi") : la + " — " + lastAppStateLabel()), 12, Ui.MUTED, false));
+        card.addView(Ui.tv(this, "Bawaan semua aplikasi adalah Normal (standar): profil tidak berganti otomatis. Pemetaan populer hanya berjalan untuk aplikasi yang kamu setel ke Otomatis; profil lain dipilih per aplikasi di kartu Tetapkan Profil Aplikasi.", 12, Ui.MUTED, false));
         Button b = Ui.btn(this, "Buka Izin Akses Penggunaan", !granted);
         b.setOnClickListener(v -> {
             try { startActivity(new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)); }
@@ -1177,11 +1197,11 @@ public class MainActivity extends Activity {
     private String appSearchQuery = "";
     private LinearLayout appMappingCard() {
         // v1.6.0: collapsed fold with a search field. By default ONLY the
-        // apps that already have a profile are listed; the full launcher
-        // list appears (max 12 matches) only while the user types.
+        // apps the user assigned a non-Normal state are listed (v1.6.1);
+        // the full launcher list appears (max 12 matches) while typing.
         Ui.Fold fold = Ui.foldCard(this, "set_appmap", "Tetapkan Profil Aplikasi", false, () -> showTab());
         LinearLayout card = fold.body;
-        card.addView(Ui.tv(this, "Ketuk aplikasi untuk memutar profilnya: Otomatis, Gaming, Film, Musik, Podcast, Tidur.", 12, Ui.MUTED, false));
+        card.addView(Ui.tv(this, "Ketuk aplikasi untuk memilih profilnya: Normal (standar), Otomatis, Gaming, Film, Musik, Podcast, Tidur. Semua aplikasi berawalan Normal — tidak ada pergantian otomatis sebelum kamu menetapkannya.", 12, Ui.MUTED, false));
         final java.util.ArrayList<String[]> allApps = new java.util.ArrayList<>();
         try {
             Intent qi = new Intent(Intent.ACTION_MAIN);
@@ -1200,7 +1220,6 @@ public class MainActivity extends Activity {
         }
         final LinearLayout listBox = new LinearLayout(this);
         listBox.setOrientation(LinearLayout.VERTICAL);
-        final String[] cycle = {"", "Gaming", "Film", "Musik", "Podcast", "Tidur"};
         final Runnable render = () -> {
             listBox.removeAllViews();
             String q = appSearchQuery == null ? "" : appSearchQuery.trim().toLowerCase(java.util.Locale.US);
@@ -1208,27 +1227,27 @@ public class MainActivity extends Activity {
             for (String[] ap : allApps) {
                 final String pkg = ap[0];
                 String label = ap[1];
-                String cur = Store.appProfile(this, pkg);
-                boolean mapped = !cur.isEmpty();
+                // v1.6.1: state cycle Normal -> Otomatis -> Gaming -> Film
+                // -> Musik -> Podcast -> Tidur -> Normal (Store.APP_STATES).
+                int st = Store.appState(this, pkg);
+                boolean assigned = st != Store.APP_NORMAL;
                 if (q.isEmpty()) {
-                    if (!mapped) continue; // default view: mapped apps only
+                    if (!assigned) continue; // default view: user-assigned (non-Normal) apps only
                 } else {
                     if (!label.toLowerCase(java.util.Locale.US).contains(q) && !pkg.toLowerCase(java.util.Locale.US).contains(q)) continue;
                     if (shown >= 12) break; // search results capped at 12
                 }
-                Button b = Ui.btn(this, label + " — " + (cur.isEmpty() ? "Otomatis" : cur), mapped);
+                Button b = Ui.btn(this, label + " — " + Lang.tr(this, Store.APP_STATES[st]), assigned);
                 b.setTextSize(13);
                 b.setOnClickListener(v -> {
-                    String now = Store.appProfile(this, pkg);
-                    int idx = 0;
-                    for (int i = 0; i < cycle.length; i++) if (cycle[i].equals(now)) idx = i;
-                    Store.setAppProfile(this, pkg, cycle[(idx + 1) % cycle.length]);
+                    int now = Store.appState(this, pkg);
+                    Store.setAppState(this, pkg, (now + 1) % Store.APP_STATES.length);
                     showTab();
                 });
                 listBox.addView(b);
                 shown++;
             }
-            if (q.isEmpty()) listBox.addView(Ui.tv(this, "Hanya aplikasi yang sudah dipetakan yang tampil; ketik untuk mencari aplikasi lain.", 12, Ui.MUTED, false));
+            if (q.isEmpty()) listBox.addView(Ui.tv(this, "Hanya aplikasi yang sudah kamu tetapkan (bukan Normal) yang tampil; ketik untuk mencari aplikasi lain.", 12, Ui.MUTED, false));
         };
         android.widget.EditText search = Ui.input(this, "Cari aplikasi");
         if (appSearchQuery != null && !appSearchQuery.isEmpty()) search.setText(appSearchQuery);
@@ -1272,7 +1291,7 @@ public class MainActivity extends Activity {
 
         LinearLayout about = Ui.card(this);
         about.addView(Ui.cardHeader(this, "Tentang"));
-        about.addView(Ui.tv(this, "AudioKu v1.6.0 — Booster Suara Premium", 15, Ui.INK, true));
+        about.addView(Ui.tv(this, "AudioKu v1.6.1 — Booster Suara Premium", 15, Ui.INK, true));
         about.addView(Ui.tv(this, "AudioKu memakai efek audio resmi Android: Equalizer, BassBoost, Virtualizer, LoudnessEnhancer, DynamicsProcessing, dan PresetReverb pada sesi audio global. 100% offline.", 12, Ui.MUTED, false));
         about.addView(Ui.tv(this, "Batas jujur: efek sesi global tidak berlaku ke semua aplikasi di semua HP, tergantung produsen perangkat. Ini bukan Dolby Atmos asli — Dolby adalah merek Dolby Laboratories; AudioKu memakai efek audio bawaan Android.", 12, Ui.MUTED, false));
         about.addView(Ui.tv(this, "© 2026 Jawaadalah — Semua hak dilindungi. Lisensi Proprietary.", 12, Ui.MUTED, false));

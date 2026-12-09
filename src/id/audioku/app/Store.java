@@ -1,6 +1,6 @@
 package id.audioku.app;
 // FEATURE_STORE FEATURE_PERSIST FEATURE_REAPPLY
-// FEATURE_OUTPUT_PROFILES FEATURE_APP_PROFILES FEATURE_ADAPT_PRO
+// FEATURE_OUTPUT_PROFILES FEATURE_APP_PROFILES FEATURE_APP_PROFILE_NORMAL_DEFAULT FEATURE_ADAPT_PRO
 // FEATURE_HEARING_HISTORY FEATURE_SPATIAL FEATURE_DIALOG_MODE FEATURE_OVERLAY_PREF
 // FEATURE_THEME_PREF FEATURE_FOLD_STATE
 import android.content.Context;
@@ -103,6 +103,63 @@ public class Store {
     }
     public static String lastApp(Context c) { return sp(c).getString("lastapp", ""); }
     public static void setLastApp(Context c, String v) { sp(c).edit().putString("lastapp", v).apply(); }
+    /** State of the last foreground app as "stateIndex|resolvedProfile"
+     *  (resolvedProfile is the built-in mapping name for Otomatis, the
+     *  profile name for an explicit state, "" when none). */
+    public static String lastAppState(Context c) { return sp(c).getString("lastappstate", ""); }
+    public static void setLastAppState(Context c, String v) { sp(c).edit().putString("lastappstate", v).apply(); }
+
+    // --------------------------------------- v1.6.1 per-app profile STATES
+    // User order 9 Dec 2026: every app starts at NORMAL (standard) — no
+    // automatic profile switching at all until the user assigns the app
+    // Otomatis or an explicit profile. State indices:
+    //   0 Normal (default, stored as "no entry"), 1 Otomatis,
+    //   2 Gaming, 3 Film, 4 Musik, 5 Podcast, 6 Tidur.
+    // The tap cycle in Settings follows exactly this order.
+    public static final String[] APP_STATES = {"Normal", "Otomatis", "Gaming", "Film", "Musik", "Podcast", "Tidur"};
+    public static final int APP_NORMAL = 0, APP_AUTO = 1, APP_GAMING = 2, APP_FILM = 3,
+            APP_MUSIK = 4, APP_PODCAST = 5, APP_TIDUR = 6;
+    /** Current state index for an app; unset/unknown apps are APP_NORMAL. */
+    public static int appState(Context c, String pkg) {
+        String v = appProfile(c, pkg);
+        if (v == null || v.isEmpty()) return APP_NORMAL;
+        for (int i = 1; i < APP_STATES.length; i++) if (APP_STATES[i].equals(v)) return i;
+        return APP_NORMAL;
+    }
+    /** Store a state; APP_NORMAL removes the entry (Normal == no entry). */
+    public static void setAppState(Context c, String pkg, int state) {
+        if (state <= APP_NORMAL || state >= APP_STATES.length) setAppProfile(c, pkg, "");
+        else setAppProfile(c, pkg, APP_STATES[state]);
+    }
+    /** One-time v1.6.1 migration (flag "app_profile_v2_migrated", idempotent).
+     *  Old scheme (v1.5.0/v1.6.0): indices 0=Otomatis (implicit: no entry),
+     *  1=Gaming, 2=Film, 3=Musik, 4=Podcast, 5=Tidur (stored by name).
+     *  New scheme shifts every old index by +1: 0=Normal, 1=Otomatis,
+     *  2=Gaming, 3=Film, 4=Musik, 5=Podcast, 6=Tidur. Stored entries keep
+     *  their names, so a user's explicit old picks (Gaming..Tidur, and a
+     *  stored "Otomatis" if one exists) keep exactly the same meaning;
+     *  unknown legacy values are dropped back to Normal. Apps with no
+     *  entry were implicitly Otomatis before and become Normal now —
+     *  that default change is precisely the user's order. */
+    public static void migrateAppProfilesV2(Context c) {
+        SharedPreferences s = sp(c);
+        if (s.getBoolean("app_profile_v2_migrated", false)) return;
+        String all = s.getString("appmap", "");
+        StringBuilder sb = new StringBuilder();
+        if (all != null && !all.isEmpty()) {
+            for (String e : all.split(";")) {
+                int eq = e.indexOf('=');
+                if (eq <= 0) continue;
+                String pkg = e.substring(0, eq), val = e.substring(eq + 1);
+                boolean known = false;
+                for (int i = 1; i < APP_STATES.length; i++) if (APP_STATES[i].equals(val)) { known = true; break; }
+                if (!known) continue; // unknown legacy value -> Normal (entry dropped)
+                if (sb.length() > 0) sb.append(";");
+                sb.append(pkg).append("=").append(val);
+            }
+        }
+        s.edit().putString("appmap", sb.toString()).putBoolean("app_profile_v2_migrated", true).apply();
+    }
     public static String lastProfile(Context c) { return sp(c).getString("lastprofile", ""); }
     public static void setLastProfile(Context c, String v) { sp(c).edit().putString("lastprofile", v).apply(); }
 

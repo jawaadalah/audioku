@@ -1,6 +1,6 @@
 package id.audioku.app;
 // FEATURE_FOREGROUND_SERVICE FEATURE_DEVICE_REAPPLY
-// FEATURE_OUTPUT_PROFILES FEATURE_APP_PROFILES FEATURE_HEARING_HISTORY FEATURE_FLOATING_PANEL
+// FEATURE_OUTPUT_PROFILES FEATURE_APP_PROFILES FEATURE_APP_PROFILE_NORMAL_DEFAULT FEATURE_HEARING_HISTORY FEATURE_FLOATING_PANEL
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -52,6 +52,7 @@ public class AudioService extends Service {
 
     @Override public void onCreate() {
         super.onCreate();
+        Store.migrateAppProfilesV2(this); // v1.6.1 one-time per-app state migration
         AudioEngine.init();
         // Seed every output snapshot with the current settings the first
         // time, then pin the current output type from the live devices.
@@ -158,7 +159,8 @@ public class AudioService extends Service {
             return mode == android.app.AppOpsManager.MODE_ALLOWED;
         } catch (Throwable t) { return false; }
     }
-    /** Built-in foreground-app mapping; user assignments override it. */
+    /** Built-in popular-app mapping. v1.6.1: consulted ONLY for apps the
+     *  user explicitly set to Otomatis — never applied on its own. */
     public static String defaultAppProfile(String pkg) {
         if (pkg == null) return "";
         switch (pkg) {
@@ -196,17 +198,32 @@ public class AudioService extends Service {
                     String pkg = foregroundPackage();
                     if (pkg != null && !pkg.isEmpty() && !pkg.equals(getPackageName())) {
                         Store.setLastApp(AudioService.this, pkg);
-                        String mapped = Store.appProfile(AudioService.this, pkg);
-                        if (mapped.isEmpty()) mapped = defaultAppProfile(pkg);
-                        if (!mapped.isEmpty()) {
-                            // "Suara" is a room mode name; map it onto the Podcast-style quick profile curve.
-                            String prof = "Suara".equals(mapped) ? "Podcast" : mapped;
+                        // v1.6.1: the per-app STATE decides everything.
+                        // Normal (default, incl. never-assigned apps) =
+                        // NO automatic switching; Otomatis = the built-in
+                        // popular mapping applies; an explicit state =
+                        // that quick profile applies while the app is up.
+                        int st = Store.appState(AudioService.this, pkg);
+                        String prof = "";
+                        if (st == Store.APP_AUTO) {
+                            String d = defaultAppProfile(pkg);
+                            Store.setLastAppState(AudioService.this, st + "|" + d);
+                            if (!d.isEmpty()) prof = "Suara".equals(d) ? "Podcast" : d;
+                        } else if (st >= Store.APP_GAMING) {
+                            prof = Store.APP_STATES[st];
+                            Store.setLastAppState(AudioService.this, st + "|" + prof);
+                        } else {
+                            Store.setLastAppState(AudioService.this, st + "|");
+                        }
+                        if (!prof.isEmpty()) {
                             if (!pkg.equals(appliedAppPkg) || !appProfileActive) {
                                 Profiles.applyProfile(AudioService.this, prof);
                                 appliedAppPkg = pkg; appProfileActive = true;
                             }
                         } else if (appProfileActive) {
-                            // Back to an unmapped app: restore the output snapshot.
+                            // Foreground app resolves to no profile (Normal,
+                            // or Otomatis with no popular mapping): restore
+                            // the output snapshot, like unmapped apps before.
                             Store.loadOutputSnapshot(AudioService.this, Store.outputType(AudioService.this));
                             AudioEngine.applyAll(AudioService.this);
                             appProfileActive = false; appliedAppPkg = "";
