@@ -1,0 +1,7 @@
+build/
+*.apk
+*.idsig
+icon/
+selftest.py
+build.sh
+github/
