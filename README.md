@@ -3,7 +3,7 @@
   <h1>AudioKu — Booster Suara Premium</h1>
   <p>Mesin audio global untuk semua HP Android: equalizer, bass booster, dan volume booster yang bekerja untuk musik, video, dan game kamu.</p>
   <p>
-    <img src="https://img.shields.io/badge/version-1.6.0-1F6FEB?style=for-the-badge&labelColor=0A1931" alt="Version 1.6.0">
+    <img src="https://img.shields.io/badge/version-1.6.1-1F6FEB?style=for-the-badge&labelColor=0A1931" alt="Version 1.6.0">
     <img src="https://img.shields.io/badge/Android-24%2B-1F6FEB?style=for-the-badge&labelColor=0A1931" alt="Android 24+">
     <img src="https://img.shields.io/badge/Java-100%25-1F6FEB?style=for-the-badge&labelColor=0A1931" alt="Java">
     <img src="https://img.shields.io/badge/license-Proprietary-1F6FEB?style=for-the-badge&labelColor=0A1931" alt="License Proprietary">
@@ -31,7 +31,7 @@
 
 ## 📥 Cara Pasang
 
-1. Unduh `AudioKu-v1.6.0.apk` dari [Releases](https://github.com/jawaadalah/audioku/releases)
+1. Unduh `AudioKu-v1.6.1.apk` dari [Releases](https://github.com/jawaadalah/audioku/releases)
 2. Pasang APK (izinkan "pasang dari sumber tidak dikenal" bila diminta)
 3. Buka AudioKu — untuk fitur Profil per Aplikasi dan Panel Melayang, berikan izin dari kartu di dalam aplikasi
 
